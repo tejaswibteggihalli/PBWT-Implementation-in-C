@@ -2,7 +2,7 @@
 
 ## Project goal
 
-Build a C command-line tool that uses the positional Burrows–Wheeler transform (PBWT) and its divergence array to report maximal exact matches between haplotypes. The **graded submission** is the CLI and a reproducible report comparing its output, runtime, and peak memory with an independent brute-force matcher. The repository currently provides the C interfaces, test fixtures, and formatting commands. The CLI and benchmark still need implementation. [Durbin's PBWT paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC3998136/)
+Build a C command-line tool that uses the positional Burrows–Wheeler transform (PBWT) and its divergence array to report maximal exact matches between haplotypes. The **graded submission** is the CLI and a reproducible report comparing its output, runtime, and peak memory with an independent brute-force matcher. The panel selection menu, C interfaces, and test fixtures are available. Panel parsing, match reporting, and benchmarking are pending. [Durbin's PBWT paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC3998136/)
 
 ## Repository layout
 
@@ -15,7 +15,7 @@ Build a C command-line tool that uses the positional Burrows–Wheeler transform
 │   └── main.c              CLI entry point
 ├── bench/                  Independent brute-force scanner and benchmark driver
 ├── tools/                  Sample generator and future dataset converters
-├── tests/fixtures/         Shared input panel and expected matches
+├── tests/fixtures/         Input panels, edge cases, and expected matches
 ├── report/                 Planned home for benchmark results
 ├── .clang-format
 └── Makefile
@@ -51,6 +51,17 @@ If your teammate needs to push a branch to this GitHub repository, invite them a
 | Brute-force matcher and benchmark | A run-start index for the current pair, a growable array of `PbwtMatch` records for correctness checks, and a scalar count for timed runs | Scan each pair independently. Sort and compare stored intervals on small panels. Count emitted records during performance measurements. |
 | Stretch demo | Condensed distance array and a linkage matrix representing the binary tree | One value per unordered haplotype pair, then one row per merge with child IDs, merge distance, and cluster size. [SciPy linkage format](https://docs.scipy.org/doc/scipy/reference/generated/scipy.cluster.hierarchy.linkage.html) |
 
+## Select a panel
+
+From the repository root, run:
+
+```sh
+make panel-menu
+./build/pbwt
+```
+
+Choose a local file by entering its path, or pick one of the bundled test panels by number. The menu confirms the selected path and exits.
+
 ## Input and match API
 
 - `panel.txt` starts with `M N` for the haplotype and marker counts, followed by `M` lines of exactly `N` characters (`0` or `1`). Each row represents one chromosome copy. Each file covers one contig, with columns in marker order.
@@ -69,6 +80,8 @@ If your teammate needs to push a branch to this GitHub repository, invite them a
 With `L = 2`, the expected records are `(0, 1, 0, 2)`, `(0, 1, 3, 5)`, and `(0, 2, 1, 3)`. All three matches are two markers long. Both files live in `tests/fixtures/`.
 
 After processing the first three markers (`k = 3`), the expected order is `[0, 2, 1]`. The two adjacent divergence entries are `d[1] = 1` and `d[2] = 3`. Rows `0` and `2` share the suffix `10`, and rows `2` and `1` share an empty suffix.
+
+Run `make test-fixtures` to verify the expected outputs and exhaustively check tiny binary panels using the Python reference logic. The [edge-case guide](tests/fixtures/edge/README.md) maps the panels to PBWT failure modes and lists the C API cases to exercise when the matcher and loader are implemented.
 
 ## Mandatory benchmark
 
@@ -107,6 +120,7 @@ Use `make format` to apply the repository's clang-format settings and `make form
 ## Dataset management
 
 - Start with small hand-written panels for correctness. Use seeded synthetic panels for repeatable scaling tests and record the seed and panel dimensions with each run.
+- The [64 × 512 synthetic panel](tests/fixtures/panel-64x512.txt) has 3,150 pairwise maximal exact matches at `L = 16`, including 155 that end at the final marker. It was generated with Python's `random.Random(2014)` by drawing eight independent binary templates and, for each row, choosing a template for each 64-marker block and flipping each copied bit with probability 0.02.
 - Use a small autosomal interval from the 1000 Genomes high-coverage phased GRCh38 VCFs for the first real-data benchmark. Record the sample list and marker interval so both developers can reproduce the same panel. Increase the sample and marker counts for scaling runs. [1000 Genomes high-coverage panel](https://pmc.ncbi.nlm.nih.gov/articles/PMC9439720/)
 - Keep biallelic SNVs with complete, phased diploid calls for all selected samples. Split each `GT` into two rows in VCF allele order (`0` = REF, `1` = ALT). When the release provides phase-block boundaries, preserve them across the selected samples and run each shared block independently. [IGSR phasing guide](https://internationalgenome.org/faq/are-the-variant-calls-in-igsr-phased/)
 
