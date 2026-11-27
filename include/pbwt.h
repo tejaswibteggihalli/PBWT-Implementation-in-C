@@ -21,6 +21,6 @@ typedef bool (*PbwtMatchSink)(const PbwtMatch *match, void *context);
  * Output order is unspecified. The input panel stays owned by the caller.
  */
 PbwtStatus pbwt_find_matches(const HaplotypePanel *panel, size_t min_length, PbwtMatchSink sink,
-                            void *context);
+                             void *context);
 
 #endif

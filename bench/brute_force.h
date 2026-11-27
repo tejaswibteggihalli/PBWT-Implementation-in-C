@@ -5,6 +5,6 @@
 
 /* Independent pairwise scan with the same contract as pbwt_find_matches. */
 PbwtStatus brute_force_find_matches(const HaplotypePanel *panel, size_t min_length,
-                                   PbwtMatchSink sink, void *context);
+                                    PbwtMatchSink sink, void *context);
 
 #endif
