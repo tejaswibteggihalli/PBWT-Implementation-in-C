@@ -74,7 +74,7 @@ After processing the first three markers (`k = 3`), the expected order is `[0, 2
 
 Use the same loaded panel and minimum length for both algorithms. First compare sorted match records, including runs ending at the final marker. Then time both with the same counting callback to exclude file I/O, TSV output, and sorting. Report panel dimensions, minimum length, match count, elapsed time, speedup, and peak memory for each algorithm. Include PBWT construction in its elapsed time and measure peak memory for each algorithm in a separate process. The brute-force scan takes `O(M²N)` time. PBWT updates take `O(MN)` before the cost of reporting matches. [Durbin's PBWT paper](https://doi.org/10.1093/bioinformatics/btu014)
 
-## RVCE CSE coursework extensions
+## (OPRIONAL) RVCE CSE coursework extensions
 
 These ideas map to RVCE CSE’s published **2022 Scheme** for Semesters III and IV. Data Structures and Applications (`IS233AI`) covers the structures and their C/lab applications. Design and Analysis of Algorithms (`CD343AI`) covers sorting, graph search, string search, dynamic programming, and greedy algorithms. [Official second-year CSE syllabus, printed pp. 10–11 and 36–38](https://rvce.edu.in/sites/default/files/5.%20CS%20II%20YEAR%202022%20SCHEME%20%26%20SYLLABUS%2029%20NOV%202024_compressed.pdf)
 
