@@ -2,7 +2,7 @@
 
 ## Project goal
 
-Build a C command-line tool that uses the positional Burrows–Wheeler transform (PBWT) and its divergence array to report maximal exact matches between haplotypes. The **graded submission** is the CLI and a reproducible report comparing its output, runtime, and peak memory with an independent brute-force matcher. The panel selection menu, C interfaces, and test fixtures are available. Panel parsing, match reporting, and benchmarking are pending. [Durbin's PBWT paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC3998136/)
+Build a C command-line tool that uses the positional Burrows–Wheeler transform (PBWT) and its divergence array to report maximal exact matches between haplotypes. The **graded submission** is the CLI and a reproducible report comparing its output, runtime, and peak memory with an independent brute-force matcher. The panel selection and loading flow, C interfaces, and test fixtures are available. Match reporting and benchmarking are pending. [Durbin's PBWT paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC3998136/)
 
 ## Repository layout
 
@@ -60,13 +60,13 @@ make panel-menu
 ./build/pbwt
 ```
 
-Choose a local file by entering its path, or pick one of the bundled test panels by number. The menu confirms the selected path and exits.
+Choose a local file by entering its path, or pick one of the bundled test panels by number. Enter a positive minimum match length `L`. The CLI loads the panel, prints its dimensions and the chosen length, and returns to the main menu.
 
 ## Input and match API
 
 - `panel.txt` starts with `M N` for the haplotype and marker counts, followed by `M` lines of exactly `N` characters (`0` or `1`). Each row represents one chromosome copy. Each file covers one contig, with columns in marker order.
 - Imported panels carry `samples.tsv` (`row`, `sample_id`, `haplotype_copy`) and `sites.tsv` (`column`, `contig`, `position`, `ref`, `alt`). Rows and columns are zero-based. VCF positions retain their one-based coordinates. Record the source, reference build, interval, filters, and release version alongside the panel.
-- `panel_read()` validates the dimensions and rows, rejects empty panels and nonbinary data, and converts them to a column-major `HaplotypePanel`. The caller releases its buffer with `panel_free()`.
+- `panel_read(&panel, path)` opens the file and loads the alleles in column-major order. Read an allele with `panel.alleles[site * panel.row_count + row]`. The loader exits on errors it detects. After a successful load, the caller releases the buffer with `free(panel.alleles)`.
 - `pbwt_find_matches()` and `brute_force_find_matches()` take the same panel, positive minimum length `L`, and callback. Each emits every pair's maximal exact match of at least `L` markers once, with `row_a < row_b` and a zero-based, half-open interval `[start, end)`. A maximal run stops at a mismatch or panel boundary. Length is `end - start`. The CLI TSV uses `row_a`, `row_b`, `start`, and `end`, with the length directly recoverable from those columns.
 - At prefix end `k`, the PBWT **divergence array** stores the start `d[i]` of the longest common suffix for adjacent rows in PBWT order. The suffix length is `k - d[i]`. The query module uses the order and divergence updates to report all qualifying pairwise runs, including runs ending at the final marker. [Durbin's PBWT paper](https://doi.org/10.1093/bioinformatics/btu014)
 

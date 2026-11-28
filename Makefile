@@ -12,9 +12,9 @@ help:
 
 panel-menu: build/pbwt
 
-build/pbwt: src/main.c
+build/pbwt: src/main.c src/panel.c include/panel.h
 	mkdir -p $(@D)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
+	$(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
 
 format:
 	find $(FORMAT_DIRS) -type f \( -name '*.c' -o -name '*.h' \) \

@@ -7,33 +7,31 @@ markers. N is the number of markers in the panel.
 1. Check the menu and reference fixtures
 
    make panel-menu
-   printf '1\ntests/fixtures/panel.txt\n' | ./build/pbwt
-   printf '2\n1\n' | ./build/pbwt
+   printf '1\n1\n2\n0\n' | ./build/pbwt
+   printf '2\ntests/fixtures/panel.txt\n2\n0\n' | ./build/pbwt
    make test-fixtures
    make format-check
 
-   Both menu commands should print "Selected panel: tests/fixtures/panel.txt".
-   In an interactive run, enter an invalid choice and a nonexistent file path
-   to check that the menu prompts again. Choose 0 from the test-panel list to
-   go back, then 0 from the main menu to exit.
+   Both menu commands should print "Loaded tests/fixtures/panel.txt
+   (3 rows, 5 markers), L = 2" on one line. Try an invalid menu choice or a
+   nonpositive L to check that the CLI prompts again. Choose 0 from the
+   test-panel list to go back, then 0 from the main menu to exit.
 
    The fixture check compares two Python references across 5,050 small panels
    and 19,800 panel-and-threshold combinations. It verifies the expected data.
-   The current menu stops after selection. Steps 2 through 6 apply after the
-   corresponding C components are implemented.
+   Steps 3 through 6 apply after the corresponding C components are implemented.
 
 2. Validate the C panel loader
 
-   Open tests/fixtures/panel.txt and call panel_read() with a zero-initialized
-   HaplotypePanel. Expect PBWT_OK, 3 rows, and 5 markers. The first two columns
+   Call panel_read() with a zero-initialized HaplotypePanel and the path
+   tests/fixtures/panel.txt. Expect 3 rows and 5 markers. The first two columns
    in the contiguous allele buffer should be 0,0,1 and 1,1,1. Cross-check
    remaining cells using alleles[marker * row_count + row].
 
-   Decode each input_json field in tests/fixtures/edge/invalid-panels.tsv and
-   feed the exact bytes to panel_read(), including any embedded NUL. Expect
-   PBWT_INVALID_INPUT for each case. The overflow fixtures target builds
-   with size_t up to 64 bits. Close the caller-owned stream and use
-   panel_free() to release and reset successfully loaded panels.
+   Release the buffer with free(panel.alleles). In separate runs, try a missing
+   path, a panel with a nonbinary allele, and a header whose dimensions make
+   the allocation size overflow. Each should print an error and exit with a
+   nonzero status.
 
 3. Trace the PBWT order and divergence by hand
 

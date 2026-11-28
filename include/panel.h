@@ -20,10 +20,7 @@ typedef struct {
     uint8_t *alleles;
 } HaplotypePanel;
 
-/* Read a normalized panel from a caller-owned stream into a zero-initialized panel. */
-PbwtStatus panel_read(FILE *input, HaplotypePanel *out);
-
-/* Free the allele buffer allocated by panel_read and reset the panel. */
-void panel_free(HaplotypePanel *panel);
+/* Read the panel at path, or exit on error. The caller frees panel->alleles. */
+void panel_read(HaplotypePanel *panel, const char *path);
 
 #endif
