@@ -20,6 +20,9 @@ typedef struct {
     uint8_t *alleles;
 } HaplotypePanel;
 
+/* Load into an empty panel from path. The caller frees the allele buffer on success. */
+PbwtStatus panel_load(HaplotypePanel *panel, const char *path);
+
 /* Read the panel at path, or exit on error. The caller frees panel->alleles. */
 void panel_read(HaplotypePanel *panel, const char *path);
 

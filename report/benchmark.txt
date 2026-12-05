@@ -1,0 +1,77 @@
+PBWT MATCHING BENCHMARK
+=======================
+
+Problem
+
+Given M aligned binary rows and N markers, report each pair's maximal exact
+run of at least L markers. A match is written as (row_a, row_b, start, end)
+with zero-based indices and an exclusive end.
+
+Algorithm
+
+The brute-force matcher visits each pair once and tracks the start of its
+current run. It can stop scanning a pair after a mismatch leaves fewer than
+L markers. Its worst-case time is O(M²N) and its working space is O(1),
+excluding the panel and output.
+
+At each marker, PBWT stably partitions the current row order into zeros
+and ones. The divergence values store the starts of the common suffixes
+between adjacent ranks. At a prefix boundary, consecutive rows sharing
+at least L markers form a block. A cross-allele pair ends its match at that
+boundary. At the final boundary, every pair in a block ends its match.
+The maximum divergence between the two ranks gives the start. In a mixed
+block with a zeros and b ones, scanning from the smaller allele group costs
+O((a + b) min(a, b)), which is O(ab) and proportional to its output. The
+total time is O(MN + R) for R emitted matches, with O(M) working space.
+
+Reference
+Richard Durbin, Efficient haplotype matching and storage using the positional
+Burrows–Wheeler transform (PBWT), Bioinformatics, 2014.
+https://doi.org/10.1093/bioinformatics/btu014
+
+Worked example
+
+Rows 0, 1, and 2 contain 01011, 01111, and 11001. At prefix end 3,
+their reversed prefixes are 010, 110, and 011. The PBWT order is
+[0, 2, 1] with adjacent divergence starts [1, 3]. Rows 0 and 2 agree
+from marker 1. Their bits differ at marker 3, so the run is [1, 3).
+At L = 2, the full result is (0, 1, 0, 2), (0, 1, 3, 5), and
+(0, 2, 1, 3). The [3, 5) match ends at the panel boundary.
+
+Method
+
+The benchmark checks sorted records before timing, then runs each matcher
+in a separate process with a counting callback. The monotonic timer starts
+after loading and includes the PBWT sweep and match emission. Peak RSS is
+for the whole process, including the loaded panel and runtime overhead.
+The synthetic generator uses eight binary ancestors, chooses one ancestor
+per 64-marker block, and flips each copied bit with about 2% probability.
+
+Measured on Fedora Linux x86-64 with an Intel Core i7-12650H and GCC 16.2.1.
+Build flags were -O3 -g -std=c11 -Wall -Wextra -Wpedantic -Werror.
+Each time is from one run. Small runs are sensitive to timing noise.
+
+Rows    Sites  L      Matches   PBWT sec    Brute sec    Speedup  Peak KiB (PBWT / brute)
+500     64     64       1,111   0.000389882  0.003296214    8.5x   1,860 / 1,900
+5,000   64     64     118,459   0.003950633  0.386500825   97.8x   2,244 / 2,116
+50,000  64     64  11,907,916  0.072111126 39.299525232  545.0x   6,336 / 4,864
+
+Exact records agreed on the bundled moderate fixture and on the 500- and
+5,000-row scaling panels. The 50,000-row timing runs agreed on total count.
+The speedup is for this synthetic workload at L = 64. Larger output relative
+to input, changes in L, and different panels can change the result.
+
+Reproduce from the repository root
+
+    make -B benchmark sample-gen CFLAGS='-O3 -g -std=c11 -Wall -Wextra -Wpedantic -Werror'
+    ./build/benchmark check tests/fixtures/panel-64x512.txt 16
+
+    for rows in 500 5000 50000; do
+        panel="build/benchmark-panel-${rows}.txt"
+        ./build/sample-gen "$rows" 64 2014 > "$panel"
+        if [ "$rows" -le 5000 ]; then
+            ./build/benchmark check "$panel" 64
+        fi
+        /usr/bin/time -f 'peak_rss_kib=%M' ./build/benchmark pbwt "$panel" 64
+        /usr/bin/time -f 'peak_rss_kib=%M' ./build/benchmark brute "$panel" 64
+    done

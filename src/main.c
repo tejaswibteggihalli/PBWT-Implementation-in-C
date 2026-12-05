@@ -1,4 +1,7 @@
-#include "panel.h"
+#include "brute_force.h"
+#include "number.h"
+#include "top_k.h"
+#include "tree.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -112,22 +115,26 @@ static const char *choose_test_case(void) {
     return path;
 }
 
-/* Return 0 at EOF and -1 if the line is too long. */
-static int read_line(const char *prompt, char *line, int capacity) {
+/* Return 0 at EOF and -1 for a line that cannot fit in the buffer as text. */
+static int read_line(const char *prompt, char *line, size_t capacity) {
     printf("%s", prompt);
     fflush(stdout);
-    if (fgets(line, capacity, stdin) == NULL) {
-        return 0;
-    }
 
-    size_t end = strcspn(line, "\n");
-    if (line[end] == '\0') {
-        int ch = getchar();
-        if (ch != '\n' && ch != EOF) {
-            while ((ch = getchar()) != '\n' && ch != EOF) {
-            }
-            return -1;
+    size_t end = 0;
+    bool invalid = false;
+    int ch;
+    while ((ch = getchar()) != '\n' && ch != EOF) {
+        if (ch == '\0' || end == capacity - 1) {
+            invalid = true;
+        } else {
+            line[end++] = (char)ch;
         }
+    }
+    if (invalid) {
+        return -1;
+    }
+    if (ch == EOF && end == 0) {
+        return 0;
     }
     if (end > 0 && line[end - 1] == '\r') {
         end--;
@@ -136,51 +143,168 @@ static int read_line(const char *prompt, char *line, int capacity) {
     return 1;
 }
 
-static size_t read_min_length(void) {
+static size_t read_positive_size(const char *prompt, const char *error) {
     char line[64];
-    size_t length;
     do {
-        int result = read_line("Minimum match length (L): ", line, sizeof line);
+        int result = read_line(prompt, line, sizeof line);
         if (result == 0) {
             return 0;
         }
-
-        length = 0;
-        if (result > 0) {
-            const char *digit = line + strspn(line, " \t");
-            while (*digit >= '0' && *digit <= '9') {
-                size_t value = (size_t)(*digit - '0');
-                if (length > (SIZE_MAX - value) / 10) {
-                    length = 0;
-                    break;
-                }
-                length = length * 10 + value;
-                digit++;
-            }
-            if (digit[strspn(digit, " \t")] != '\0') {
-                length = 0;
-            }
+        size_t value;
+        if (result > 0 && parse_size(line, &value) && value != 0) {
+            return value;
         }
-        if (length == 0) {
-            puts("Invalid minimum match length. Enter a positive integer.");
-        }
-    } while (length == 0);
-    return length;
+        puts(error);
+    } while (!feof(stdin) && !ferror(stdin));
+    return 0;
 }
 
-int main(void) {
+static bool print_match(const PbwtMatch *match, void *context) {
+    FILE *output = context;
+    return fprintf(output, "%zu\t%zu\t%zu\t%zu\n", match->row_a, match->row_b, match->start,
+                   match->end) >= 0;
+}
+
+static PbwtStatus print_matches(PbwtMatcher matcher, const HaplotypePanel *panel, size_t length,
+                                size_t k) {
+    if (puts("row_a\trow_b\tstart\tend") == EOF) {
+        return PBWT_IO_ERROR;
+    }
+    PbwtStatus status = k == 0 ? matcher(panel, length, print_match, stdout)
+                               : top_k_find_matches(matcher, panel, length, k, print_match, stdout);
+    if (fflush(stdout) == EOF || status == PBWT_STOPPED) {
+        return PBWT_IO_ERROR;
+    }
+    return status;
+}
+
+typedef struct {
+    size_t row;
+    PbwtMatch best;
+} NearestMatch;
+
+static bool keep_nearest(const PbwtMatch *match, void *context) {
+    NearestMatch *nearest = context;
+    if (match->row_a != nearest->row && match->row_b != nearest->row) {
+        return true;
+    }
+    PbwtMatch best = nearest->best;
+    size_t length = match->end - match->start;
+    size_t best_length = best.end - best.start;
+    size_t other = match->row_a == nearest->row ? match->row_b : match->row_a;
+    size_t best_other = best.row_a == nearest->row ? best.row_b : best.row_a;
+    if (length > best_length ||
+        (length == best_length &&
+         (other < best_other || (other == best_other && match->start < best.start)))) {
+        nearest->best = *match;
+    }
+    return true;
+}
+
+static PbwtStatus print_nearest(const HaplotypePanel *panel, size_t row, size_t length) {
+    if (row >= panel->row_count) {
+        return PBWT_INVALID_INPUT;
+    }
+    NearestMatch nearest = {.row = row};
+    PbwtStatus status = pbwt_find_matches(panel, length, keep_nearest, &nearest);
+    if (status == PBWT_OK && (puts("row_a\trow_b\tstart\tend") == EOF ||
+                              (nearest.best.end != 0 && !print_match(&nearest.best, stdout)))) {
+        return PBWT_IO_ERROR;
+    }
+    return status;
+}
+
+static void usage(const char *program) {
+    fprintf(stderr,
+            "Usage: %s\n"
+            "       %s matches pbwt|brute PANEL L [K]\n"
+            "       %s nearest PANEL ROW [L]\n"
+            "       %s tree PANEL [START END]\n",
+            program, program, program, program);
+}
+
+static int run_command(int argc, char **argv) {
+    const char *path = NULL;
+    PbwtMatcher matcher = NULL;
+    size_t length = 1;
+    size_t k = 0;
+    size_t row = 0;
+    size_t start = 0;
+    size_t end = 0;
+
+    if (strcmp(argv[1], "matches") == 0 && (argc == 5 || argc == 6) &&
+        parse_size(argv[4], &length) && length > 0 &&
+        (argc == 5 || (parse_size(argv[5], &k) && k > 0))) {
+        if (strcmp(argv[2], "pbwt") == 0) {
+            matcher = pbwt_find_matches;
+        } else if (strcmp(argv[2], "brute") == 0) {
+            matcher = brute_force_find_matches;
+        }
+        if (matcher != NULL) {
+            path = argv[3];
+        }
+    } else if (strcmp(argv[1], "nearest") == 0 && (argc == 4 || argc == 5) &&
+               parse_size(argv[3], &row) &&
+               (argc == 4 || (parse_size(argv[4], &length) && length > 0))) {
+        path = argv[2];
+    } else if (strcmp(argv[1], "tree") == 0 &&
+               (argc == 3 || (argc == 5 && parse_size(argv[3], &start) &&
+                              parse_size(argv[4], &end) && start < end))) {
+        path = argv[2];
+    }
+    if (path == NULL) {
+        usage(argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    HaplotypePanel panel = {0};
+    PbwtStatus status = panel_load(&panel, path);
+    if (status != PBWT_OK) {
+        fprintf(stderr, "Could not load panel '%s' (status %d).\n", path, status);
+        return EXIT_FAILURE;
+    }
+    if (matcher != NULL) {
+        status = print_matches(matcher, &panel, length, k);
+    } else if (strcmp(argv[1], "nearest") == 0) {
+        status = print_nearest(&panel, row, length);
+    } else {
+        status = haplotype_tree_write(&panel, start, argc == 3 ? panel.site_count : end, stdout);
+    }
+    free(panel.alleles);
+    if (status != PBWT_OK || fflush(stdout) == EOF) {
+        fprintf(stderr, "Could not complete %s (status %d).\n", argv[1],
+                status == PBWT_OK ? PBWT_IO_ERROR : status);
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1) {
+        return run_command(argc, argv);
+    }
+
     int choice;
     char local_path[4096];
-    printf("\nWelcome to Tejaswi's and Tanush's Implementation of Positional Wheeler Burrows "
-           "Transform in C!\n");
+    puts("\nWelcome to Tejaswi's and Tanush's implementation of the Positional Burrows–Wheeler "
+         "Transform in C!");
     do {
         const char *path = NULL;
         puts("\nChoose an input source\n"
              "1. Try a bundled test case\n"
              "2. Enter your own file path\n"
+             "3. Find the top K matches\n"
              "0. Exit");
         choice = read_choice();
-        switch (choice) {
+        int source = choice;
+        if (choice == 3) {
+            puts("\nChoose a panel for the top K search\n"
+                 "1. Try a bundled test case\n"
+                 "2. Enter your own file path\n"
+                 "0. Back");
+            source = read_choice();
+        }
+        switch (source) {
         case 1:
             path = choose_test_case();
             break;
@@ -194,7 +318,9 @@ int main(void) {
             break;
         }
         case 0:
-            printf("Exiting the program. Goodbye!\n");
+            if (choice == 0) {
+                printf("Exiting the program. Goodbye!\n");
+            }
             break;
         default:
             puts("Invalid choice. Please try again.");
@@ -205,17 +331,36 @@ int main(void) {
             continue;
         }
 
-        size_t min_length = read_min_length();
+        size_t min_length =
+            read_positive_size("Minimum match length (L): ",
+                               "Invalid minimum match length. Enter a positive integer.");
         if (min_length == 0) {
             break;
         }
 
+        size_t k = 0;
+        if (choice == 3) {
+            k = read_positive_size("Number of matches (K): ",
+                                   "Invalid K. Enter a positive integer.");
+            if (k == 0) {
+                break;
+            }
+        }
+
         HaplotypePanel panel = {0};
-        panel_read(&panel, path);
+        PbwtStatus status = panel_load(&panel, path);
+        if (status != PBWT_OK) {
+            fprintf(stderr, "Could not load panel '%s' (status %d).\n", path, status);
+            continue;
+        }
         printf("Loaded %s (%zu rows, %zu markers), L = %zu\n", path, panel.row_count,
                panel.site_count, min_length);
-        // TODO: Pass panel and min_length to the matcher.
+        status = print_matches(pbwt_find_matches, &panel, min_length, k);
         free(panel.alleles);
+        if (status != PBWT_OK) {
+            fprintf(stderr, "Could not complete match search (status %d).\n", status);
+            return EXIT_FAILURE;
+        }
     } while (choice != 0 && !feof(stdin) && !ferror(stdin));
     return ferror(stdin) ? 1 : 0;
 }

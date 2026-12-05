@@ -24,9 +24,11 @@ Each `.txt` file is a normalized binary panel. The fixtures use synthetic rows d
 - [Malformed panels](invalid-panels.tsv) contains exact stream contents as JSON strings, including the NUL byte and newlines. Decode `input_json` before testing the loader. Cases cover zero dimensions, bad headers, overflow, missing or extra rows, bad row width, and invalid alleles. The overflow inputs use 64-bit limits.
 - `make test-fixtures` checks the named fixtures and compares two Python references on every ordered binary matrix with 1–4 rows and 1–3 markers, including duplicate rows. Each matrix is checked at every `L` from 1 through `N + 1`. One reference scans equality runs pair by pair. The other sorts each reversed prefix directly, computes adjacent divergence, then uses divergence range maxima and the right-boundary rule.
 
-## C entry-point cases
+## C checks
 
-Once the C functions are available, feed the valid panels through both matchers, compare all records, and pass the malformed streams to `panel_read()`. For cancellation, use any case with several expected matches and return false on the first callback. Expect `PBWT_STOPPED` and exactly one callback regardless of output order. Also exercise `L = 0` as invalid input and `L = SIZE_MAX` as a positive threshold that produces zero matches for these panels. Stream I/O errors and allocator failures need fault injection.
+Run `make test` to exercise both C matchers against the fixtures, including the
+saved PBWT traces and malformed panels. The suite also checks cancellation
+after one callback, zero thresholds, and `L = SIZE_MAX`.
 
 ## Sources for the fixture design
 

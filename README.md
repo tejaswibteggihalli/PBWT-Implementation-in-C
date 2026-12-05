@@ -2,7 +2,7 @@
 
 ## Project goal
 
-Build a C command-line tool that uses the positional Burrows–Wheeler transform (PBWT) and its divergence array to report maximal exact matches between haplotypes. The **graded submission** is the CLI and a reproducible report comparing its output, runtime, and peak memory with an independent brute-force matcher. The panel selection and loading flow, C interfaces, and test fixtures are available. Match reporting and benchmarking are pending. [Durbin's PBWT paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC3998136/)
+The CLI uses the positional Burrows–Wheeler transform (PBWT) and its divergence array to report maximal exact matches between haplotypes. It also supports nearest matches, top-`K` matches, and a similarity tree. The [benchmark report](report/benchmark.txt) compares PBWT output, runtime, and peak memory with an independent brute-force matcher. [Durbin’s PBWT paper](https://doi.org/10.1093/bioinformatics/btu014)
 
 ## Repository layout
 
@@ -12,11 +12,13 @@ Build a C command-line tool that uses the positional Burrows–Wheeler transform
 │   ├── panel.c             Read and validate the normalized panel
 │   ├── pbwt.c              Update PBWT order and divergence at each marker
 │   ├── query.c             Emit exact match intervals
+│   ├── top_k.c             Keep the longest matches in a binary min-heap
+│   ├── tree.c              Cluster haplotypes by match-based distance
 │   └── main.c              CLI entry point
 ├── bench/                  Independent brute-force scanner and benchmark driver
-├── tools/                  Sample generator and future dataset converters
-├── tests/fixtures/         Input panels, edge cases, and expected matches
-├── report/                 Planned home for benchmark results
+├── tools/                  Seeded synthetic panel generator
+├── tests/                  Regression checks and expected results
+├── report/                 Benchmark results and reproduction commands
 ├── .clang-format
 └── Makefile
 ```
@@ -49,7 +51,8 @@ If your teammate needs to push a branch to this GitHub repository, invite them a
 | PBWT order and divergence | Two pairs of reusable `size_t` arrays for the current and next marker | `order[i]` maps a PBWT rank to the original panel row. `divergence[i]` stores the start of that row's common suffix with the previous row for `i > 0`. Swapping buffers keeps the working arrays at `O(M)` space for `M` haplotypes. |
 | Exact-match reporting | `PbwtMatch` record and `PbwtMatchSink` callback | The two original row IDs and the `[start, end)` interval. Emit one record at a time to the CLI or benchmark. |
 | Brute-force matcher and benchmark | A run-start index for the current pair, a growable array of `PbwtMatch` records for correctness checks, and a scalar count for timed runs | Scan each pair independently. Sort and compare stored intervals on small panels. Count emitted records during performance measurements. |
-| Stretch demo | Condensed distance array and a linkage matrix representing the binary tree | One value per unordered haplotype pair, then one row per merge with child IDs, merge distance, and cluster size. [SciPy linkage format](https://docs.scipy.org/doc/scipy/reference/generated/scipy.cluster.hierarchy.linkage.html) |
+| Top-K matches | Binary min-heap | Retains up to `K` matches with the weakest candidate at the root. |
+| Similarity tree | Distance matrix and binary tree | Stores cluster distances and one node per merge with child IDs, merge distance, and cluster size. |
 
 ## Select a panel
 
@@ -60,13 +63,24 @@ make panel-menu
 ./build/pbwt
 ```
 
-Choose a local file by entering its path, or pick one of the bundled test panels by number. Enter a positive minimum match length `L`. The CLI loads the panel, prints its dimensions and the chosen length, and returns to the main menu.
+Choose a local file by entering its path, or pick one of the bundled test panels by number. Enter a positive minimum match length `L`. The CLI loads the panel, prints its PBWT matches, and returns to the main menu.
+
+Choose **3. Find the top K matches** to limit the output. The CLI prints up to `K` matches as TSV, longest first, with ties ordered by `(row_a, row_b, start, end)`. Try bundled case **1** with `L = 2` and `K = 2`.
+
+Use these commands for plain TSV and scripted runs. Omitting `K` prints all matches. The nearest query prints the longest match involving the given zero-based row. When lengths tie, it prefers the smaller partner row, then the earlier start.
+
+```sh
+./build/pbwt matches pbwt tests/fixtures/panel.txt 2
+./build/pbwt matches brute tests/fixtures/panel.txt 2 2
+./build/pbwt nearest tests/fixtures/panel.txt 0 2
+./build/pbwt tree tests/fixtures/panel.txt 0 5
+```
 
 ## Input and match API
 
 - `panel.txt` starts with `M N` for the haplotype and marker counts, followed by `M` lines of exactly `N` characters (`0` or `1`). Each row represents one chromosome copy. Each file covers one contig, with columns in marker order.
 - Imported panels carry `samples.tsv` (`row`, `sample_id`, `haplotype_copy`) and `sites.tsv` (`column`, `contig`, `position`, `ref`, `alt`). Rows and columns are zero-based. VCF positions retain their one-based coordinates. Record the source, reference build, interval, filters, and release version alongside the panel.
-- `panel_read(&panel, path)` opens the file and loads the alleles in column-major order. Read an allele with `panel.alleles[site * panel.row_count + row]`. The loader exits on errors it detects. After a successful load, the caller releases the buffer with `free(panel.alleles)`.
+- `panel_load(&panel, path)` validates the file and loads the alleles in column-major order. Read an allele with `panel.alleles[site * panel.row_count + row]`. After a successful load, the caller releases the buffer with `free(panel.alleles)`.
 - `pbwt_find_matches()` and `brute_force_find_matches()` take the same panel, positive minimum length `L`, and callback. Each emits every pair's maximal exact match of at least `L` markers once, with `row_a < row_b` and a zero-based, half-open interval `[start, end)`. A maximal run stops at a mismatch or panel boundary. Length is `end - start`. The CLI TSV uses `row_a`, `row_b`, `start`, and `end`, with the length directly recoverable from those columns.
 - At prefix end `k`, the PBWT **divergence array** stores the start `d[i]` of the longest common suffix for adjacent rows in PBWT order. The suffix length is `k - d[i]`. The query module uses the order and divergence updates to report all qualifying pairwise runs, including runs ending at the final marker. [Durbin's PBWT paper](https://doi.org/10.1093/bioinformatics/btu014)
 
@@ -81,17 +95,24 @@ With `L = 2`, the expected records are `(0, 1, 0, 2)`, `(0, 1, 3, 5)`, and `(0, 
 
 After processing the first three markers (`k = 3`), the expected order is `[0, 2, 1]`. The two adjacent divergence entries are `d[1] = 1` and `d[2] = 3`. Rows `0` and `2` share the suffix `10`, and rows `2` and `1` share an empty suffix.
 
-Run `make test-fixtures` to verify the expected outputs and exhaustively check tiny binary panels using the Python reference logic. The [edge-case guide](tests/fixtures/edge/README.md) maps the panels to PBWT failure modes and lists the C API cases to exercise when the matcher and loader are implemented.
+Run `make test` to check the C implementations and the independent Python references. The [testing procedure](tests/testing-procedure.txt) describes the suite and how to reproduce a single case.
 
 ## Mandatory benchmark
 
-Use the same loaded panel and minimum length for both algorithms. First compare sorted match records, including runs ending at the final marker. Then time both with the same counting callback to exclude file I/O, TSV output, and sorting. Report panel dimensions, minimum length, match count, elapsed time, speedup, and peak memory for each algorithm. Include PBWT construction in its elapsed time and measure peak memory for each algorithm in a separate process. The brute-force scan takes `O(M²N)` time. PBWT updates take `O(MN)` before the cost of reporting matches. [Durbin's PBWT paper](https://doi.org/10.1093/bioinformatics/btu014)
+First compare sorted match records on the same panel at the same `L`. Then time each matcher in a separate process using a counting callback. Timing includes PBWT construction and match reporting and excludes file loading, sorting, and TSV output. GNU `time` measures peak memory for the whole process. See the [measured results](report/benchmark.txt) for all three scaling panels.
 
-## (OPRIONAL) RVCE CSE coursework extensions
+```sh
+make benchmark sample-gen
+./build/benchmark check tests/fixtures/panel-64x512.txt 16
+/usr/bin/time -f 'peak_rss_kib=%M' ./build/benchmark pbwt tests/fixtures/panel-64x512.txt 16
+/usr/bin/time -f 'peak_rss_kib=%M' ./build/benchmark brute tests/fixtures/panel-64x512.txt 16
+```
+
+## RVCE CSE coursework extensions
 
 These ideas map to RVCE CSE’s published **2022 Scheme** for Semesters III and IV. Data Structures and Applications (`IS233AI`) covers the structures and their C/lab applications. Design and Analysis of Algorithms (`CD343AI`) covers sorting, graph search, string search, dynamic programming, and greedy algorithms. [Official second-year CSE syllabus, printed pp. 10–11 and 36–38](https://rvce.edu.in/sites/default/files/5.%20CS%20II%20YEAR%202022%20SCHEME%20%26%20SYLLABUS%2029%20NOV%202024_compressed.pdf)
 
-**Recommended first extension: top `K` matches with a binary min-heap.** Developer 1 supplies the existing match callback and a fixture with ties. Developer 2 builds the heap and compares it with collecting, sorting, and taking the first `K` records. Use the same tie-breaker in both implementations. This gives a second time-and-memory comparison alongside PBWT versus brute force. The CLI and brute-force benchmark are the graded baseline. Treat the rest of this section as a menu for later work.
+**Implemented extension: top `K` matches with a binary min-heap.** Both matchers use the same heap and tie-breaker. The test suite compares the heap output with the first `K` records of the sorted reference output. The additional ideas below are optional exercises.
 
 | Coursework topic | Where it fits in this project | Source to learn from |
 | --- | --- | --- |
@@ -109,9 +130,9 @@ These ideas map to RVCE CSE’s published **2022 Scheme** for Semesters III and 
 
 **Beyond the listed syllabus: segment-tree queries.** At one fixed marker boundary `k`, build an inverse row-to-rank array and a range-maximum segment tree over the divergence array. For two distinct rows at ranks `p < q`, the shared suffix length is `k - max(d[p+1..q])`, with both ends of the maximum range included. Benchmark repeated queries at the same boundary against a linear scan of that range. Building the tree costs `O(M)` and each query costs `O(log M)`. [Durbin, §2.1](https://pmc.ncbi.nlm.nih.gov/articles/PMC3998136/) · [Competitive Programmer’s Handbook, ch. 9](https://cses.fi/book/book.pdf)
 
-## Optional similarity-tree demo
+## Similarity-tree demo
 
-Use a panel subset with one short marker window and about 10–20 haplotypes. Run the PBWT matcher with `L = 1` and retain the longest exact run for each pair, using zero when a pair has no match. For a window of `W` markers, calculate `distance = 1 - longest_run / W`. Developer 1 exports distances in increasing `(row_a, row_b)` order with `row_a < row_b`. Developer 2 feeds them to average-linkage clustering and renders one labeled dendrogram. Label it **Haplotype similarity in the selected window** and include the window and score in the caption. Each branch shows a clustering decision based on that score. [SciPy average linkage](https://docs.scipy.org/doc/scipy/reference/generated/scipy.cluster.hierarchy.average.html) · [SciPy dendrogram](https://docs.scipy.org/doc/scipy/reference/generated/scipy.cluster.hierarchy.dendrogram.html)
+The `tree` command renders an average-linkage dendrogram directly in the terminal. It runs PBWT with `L = 1` and takes the longest exact run for each pair in the selected window. The distance is `1 - longest_run / window_length`, with a run length of zero for pairs without a match. Each merge is labeled with its distance and each leaf with its original row ID. Omit the window bounds to use all markers. Clustering takes `O(M³)` time and `O(M²)` space, so use a small panel for the demo.
 
 ## Formatting
 
@@ -124,7 +145,23 @@ Use `make format` to apply the repository's clang-format settings and `make form
 - Use a small autosomal interval from the 1000 Genomes high-coverage phased GRCh38 VCFs for the first real-data benchmark. Record the sample list and marker interval so both developers can reproduce the same panel. Increase the sample and marker counts for scaling runs. [1000 Genomes high-coverage panel](https://pmc.ncbi.nlm.nih.gov/articles/PMC9439720/)
 - Keep biallelic SNVs with complete, phased diploid calls for all selected samples. Split each `GT` into two rows in VCF allele order (`0` = REF, `1` = ALT). When the release provides phase-block boundaries, preserve them across the selected samples and run each shared block independently. [IGSR phasing guide](https://internationalgenome.org/faq/are-the-variant-calls-in-igsr-phased/)
 
-## References
+## Appendix: References and credits
 
-- Read Algorithm 2 for order and divergence updates and Algorithm 3 for pairwise long-match reporting. [Durbin's PBWT paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC3998136/)
-- Compare behavior with the author's C implementation when debugging the marker sweep or match output. [Reference implementation](https://github.com/richarddurbin/pbwt)
+### Algorithms and coursework
+
+- **Richard Durbin (2014).** *Efficient haplotype matching and storage using the positional Burrows–Wheeler transform (PBWT).* Bioinformatics, 30(9), 1266–1272. Algorithm 2 is the basis for the order and divergence update. Algorithm 3 informs long-match reporting and the tests for matches that end when the next alleles differ. [Paper](https://doi.org/10.1093/bioinformatics/btu014)
+- **Durbin’s PBWT reference implementation.** The reference C code illustrates how to recover a match start from the maximum divergence between two nonadjacent ranks. This informed the `range-max` regression case. [Reference repository](https://github.com/richarddurbin/pbwt) · [Matching code](https://github.com/richarddurbin/pbwt/blob/50fd6be991a74b76b6868f4ed577cd14f657031c/pbwtMatch.c#L85-L113)
+- **Data structures and clustering.** Pat Morin’s *Open Data Structures* explains the array-based binary heap used for top-`K` selection. The SciPy documentation describes average linkage (UPGMA), which the tree demo implements in C. [Open Data Structures, Chapter 10](https://opendatastructures.org/ods-cpp/10_Heaps.html) · [SciPy average linkage](https://docs.scipy.org/doc/scipy/reference/generated/scipy.cluster.hierarchy.average.html)
+- **Course context.** The project brief defines the deliverables. RVCE’s Semester III Data Structures and Applications syllabus provides the coursework context for heaps, priority queues, and dynamic allocation. [Project brief](pbwt-project-brief%20%281%29.pdf) · [RVCE 2022 Scheme, IS233AI, pp. 10–11](https://oldback.rvce.edu.in/sites/default/files/6.CD%20II%20YEAR%202022%20SCHEME%20%26%20SYLLABUS%2029%20NOV%202024_compressed.pdf)
+
+### Test case and benchmark provenance
+
+- **PBWT edge cases.** Naseri, Zhi, and Zhang (2019) discuss duplicate rows, the last PBWT block, and matches reaching the final marker. Section 3.3 of the 2025 preprint by Tang, Sanaullah, Zhi, and Zhang describes the inclusive length cutoff and reporting across next-allele groups. [Multi-allelic PBWT paper](https://doi.org/10.1186/s12859-019-2821-6) · [Haplotype-based Parallel PBWT](https://pmc.ncbi.nlm.nih.gov/articles/PMC11838561/)
+- **Malformed input cases.** The VCF genotype conventions informed tests for missing alleles, additional alternate alleles, and phased and unphased genotype strings appearing in the normalized binary input. [VCF 4.5 specification, §1.6.2](https://samtools.github.io/hts-specs/VCFv4.5.pdf) · [Malformed fixture inputs](tests/fixtures/edge/invalid-panels.tsv)
+- **Project test data.** The small panels were written for this project, and the bundled `64 × 512` panel was generated with Python’s `random.Random(2014)`. The Python checks validate the expected records by scanning each pair directly and independently recomputing PBWT order by sorting reversed prefixes. The scaling measurements use synthetic panels from the project’s C generator. [Fixture guide](tests/fixtures/edge/README.md) · [Python reference checks](tests/check_fixtures.py) · [Benchmark generator](tools/sample_gen.c) · [Benchmark report](report/benchmark.txt)
+
+### Credits
+
+- **Project team.** Tejaswi B Teggihalli and Tanush.
+- **AI assistance.** OpenAI Codex assisted with implementation, debugging, test development, and documentation.
+- **Repository license.** See the [MIT License](LICENSE).

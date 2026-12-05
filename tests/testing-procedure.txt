@@ -1,102 +1,34 @@
 PBWT TESTING PROCEDURE
 ======================
 
-Run these steps from the repository root. L is the minimum match length in
-markers. N is the number of markers in the panel.
+From the repository root, run:
 
-1. Check the menu and reference fixtures
+    make test
+    make format-check
 
-   make panel-menu
-   printf '1\n1\n2\n0\n' | ./build/pbwt
-   printf '2\ntests/fixtures/panel.txt\n2\n0\n' | ./build/pbwt
-   make test-fixtures
-   make format-check
+The tests share the existing fixtures. check_fixtures.py validates the
+expected records against the independent Python references. check_core.c
+compares the C matchers on all 5,050 binary panels up to four rows and three
+markers at 19,800 thresholds, then checks 256 seeded panels and API boundaries.
+check_cli.py checks both CLI matchers and top-K output against the 85 named
+edge cases, compares saved PBWT traces, rejects 22 malformed panels, and tests
+menu retries, nearest matches, tree windows, the generator, and the benchmark.
 
-   Both menu commands should print "Loaded tests/fixtures/panel.txt
-   (3 rows, 5 markers), L = 2" on one line. Try an invalid menu choice or a
-   nonpositive L to check that the CLI prompts again. Choose 0 from the
-   test-panel list to go back, then 0 from the main menu to exit.
+To inspect the smallest worked example:
 
-   The fixture check compares two Python references across 5,050 small panels
-   and 19,800 panel-and-threshold combinations. It verifies the expected data.
-   Steps 3 through 6 apply after the corresponding C components are implemented.
+    ./build/pbwt matches pbwt tests/fixtures/panel.txt 2
+    ./build/pbwt matches brute tests/fixtures/panel.txt 2 2
+    ./build/pbwt nearest tests/fixtures/panel.txt 0 2
+    ./build/pbwt tree tests/fixtures/panel.txt 0 5
 
-2. Validate the C panel loader
+The full match list contains (0, 1, 0, 2), (0, 1, 3, 5), and (0, 2, 1, 3).
+The second match reaches the last marker. The top-2 output contains the first
+two records because all lengths tie. The tree merges rows 0 and 1 at 0.6
+and then adds row 2 at 0.7.
 
-   Call panel_read() with a zero-initialized HaplotypePanel and the path
-   tests/fixtures/panel.txt. Expect 3 rows and 5 markers. The first two columns
-   in the contiguous allele buffer should be 0,0,1 and 1,1,1. Cross-check
-   remaining cells using alleles[marker * row_count + row].
+On the moderate panel, compare exact records before timing:
 
-   Release the buffer with free(panel.alleles). In separate runs, try a missing
-   path, a panel with a nonbinary allele, and a header whose dimensions make
-   the allocation size overflow. Each should print an error and exit with a
-   nonzero status.
+    ./build/benchmark check tests/fixtures/panel-64x512.txt 16
 
-3. Trace the PBWT order and divergence by hand
-
-   In the 3 x 5 panel at prefix end k = 3, reverse the three-marker prefix
-   for each row. Rows 0, 1, and 2 have reversed prefixes 010, 110, and 011.
-   Sorting gives row order [0, 2, 1]. The adjacent divergence starts are
-   [1, 3], beginning at rank 1. A shared suffix has length k - divergence.
-
-   Compare the implementation's intermediate arrays against
-   tests/fixtures/edge/prefix-traces.tsv. For range-max at k = 4, order is
-   [0, 2, 1, 3] and adjacent starts are [1, 2, 1]. Rows 0 and 1 are two ranks
-   apart, so their match uses start max(1, 2) = 2 and interval [2, 4).
-
-4. Compare every reported match with the expected records
-
-   With L = 2 on the 3 x 5 panel, expect exactly these records in
-   (row_a, row_b, start, end) order.
-
-       (0, 1, 0, 2)
-       (0, 1, 3, 5)
-       (0, 2, 1, 3)
-
-   The second record reaches the end of the panel. For each record, verify
-   0 <= row_a < row_b < row_count, 0 <= start < end <= N, and end - start >= L.
-   The alleles must agree throughout [start, end). Each side of the interval
-   must be a mismatch or a panel boundary. Emit every qualifying record once.
-
-   Run both C matchers on every panel and L in edge/match-cases.tsv under
-   tests/fixtures/. Compare their statuses, counts, and complete records
-   against edge/expected-matches.tsv. A zero count means zero records.
-
-   Once the CLI or test driver can export records, save the four-column TSV
-   with its header as actual.tsv. From Bash, compare the manual fixture with:
-
-   diff -u <(LC_ALL=C sort tests/fixtures/matches-min-2.tsv) <(LC_ALL=C sort actual.tsv)
-
-   For an edge case, set the panel stem and L to match the run being checked:
-
-   panel=range-max
-   L=2
-   awk -F '\t' -v panel="$panel" -v length_min="$L" '
-       BEGIN { OFS = "\t"; print "row_a", "row_b", "start", "end" }
-       NR > 1 && $1 == panel && $2 == length_min { print $3, $4, $5, $6 }
-   ' tests/fixtures/edge/expected-matches.tsv > expected.tsv
-   diff -u <(LC_ALL=C sort expected.tsv) <(LC_ALL=C sort actual.tsv)
-
-   A passing diff prints nothing and exits with status 0. Sorting preserves
-   duplicate records, so an extra copy causes a failure.
-
-5. Check the C match API boundaries
-
-   Call both matchers with L = 0 and expect PBWT_INVALID_INPUT. Use
-   L = SIZE_MAX on a small valid panel and expect PBWT_OK with zero callbacks.
-   On a panel with several matches, return false from the first callback.
-   Expect PBWT_STOPPED and exactly one callback. A valid panel with no matches
-   returns PBWT_OK.
-
-6. Validate the moderate panel and measure performance
-
-   Run both matchers on tests/fixtures/panel-64x512.txt with L = 16. Expect
-   3,150 records, including 155 with end = 512. Compare the complete sorted
-   records to catch discrepancies that can leave the count unchanged.
-
-   After correctness passes, run both algorithms using the same loaded panel
-   and a counting callback. Exclude file loading, sorting, and TSV output
-   from the timing and include PBWT construction. Run each algorithm in a
-   separate process for peak memory measurement. Record panel dimensions,
-   L, match counts, elapsed time, peak memory, compiler flags, and speedup.
+Expect 3,150 records, including 155 ending at the final marker. See
+report/benchmark.txt for the scaling commands and measurement details.
