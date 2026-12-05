@@ -22,9 +22,10 @@ To inspect the smallest worked example:
     ./build/pbwt tree tests/fixtures/panel.txt 0 5
 
 The full match list contains (0, 1, 0, 2), (0, 1, 3, 5), and (0, 2, 1, 3).
-The second match reaches the last marker. The top-2 output contains the first
-two records because all lengths tie. The tree merges rows 0 and 1 at 0.6
-and then adds row 2 at 0.7.
+The run [3, 5) reaches the last marker. The matchers can emit the same records
+in different orders. All three runs have length 2. The top-2 tie-break
+favors pair (0, 1), so it keeps (0, 1, 0, 2) and (0, 1, 3, 5).
+The tree merges rows 0 and 1 at 0.6 and then adds row 2 at 0.7.
 
 On the moderate panel, compare exact records before timing:
 

@@ -40,10 +40,10 @@ At L = 2, the full result is (0, 1, 0, 2), (0, 1, 3, 5), and
 
 Method
 
-The benchmark checks sorted records before timing, then runs each matcher
-in a separate process with a counting callback. The monotonic timer starts
-after loading and includes the PBWT sweep and match emission. Peak RSS is
-for the whole process, including the loaded panel and runtime overhead.
+The check mode compares sorted records. Separate timing commands run each
+matcher in its own process with a counting callback. The monotonic timer
+starts after loading and includes the PBWT sweep and match emission. Peak
+RSS is for the whole process, including the loaded panel and runtime overhead.
 The synthetic generator uses eight binary ancestors, chooses one ancestor
 per 64-marker block, and flips each copied bit with about 2% probability.
 
