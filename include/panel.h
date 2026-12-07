@@ -1,29 +1,66 @@
-#ifndef PBWT_PANEL_H
-#define PBWT_PANEL_H
+#ifndef PANEL_H
+#define PANEL_H
 
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
+#include <stdbool.h>
 
-typedef enum {
-    PBWT_OK = 0,
-    PBWT_INVALID_INPUT,
-    PBWT_IO_ERROR,
-    PBWT_OUT_OF_MEMORY,
-    PBWT_STOPPED
-} PbwtStatus;
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-typedef struct {
-    size_t row_count;
-    size_t site_count;
-    /* Binary alleles in column-major order: alleles[site * row_count + row]. */
-    uint8_t *alleles;
+/**
+ * @brief Minimal HaplotypePanel representation for Developer 1 PBWT matching.
+ *
+ * Designed to cleanly align with Developer 2's panel loader upon integration.
+ * The panel represents M aligned binary sequences (rows) across N markers (columns).
+ *
+ * Memory layout:
+ * - Data is stored in contiguous column-major order.
+ * - For row r (0 <= r < num_rows) and column c (0 <= c < num_columns), the allele
+ *   bit is located at offset: (c * num_rows + r).
+ * - Each marker column c forms a contiguous slice of length num_rows in memory.
+ * - Memory ownership: The caller owns and manages the alleles buffer.
+ */
+typedef struct HaplotypePanel {
+    size_t num_rows;        /**< M: Number of haplotypes / chromosome copies */
+    size_t num_columns;     /**< N: Number of marker sites / columns */
+    const uint8_t *alleles; /**< Column-major binary allele buffer (0 or 1) */
 } HaplotypePanel;
 
-/* Read a normalized panel from a caller-owned stream into a zero-initialized panel. */
-PbwtStatus panel_read(FILE *input, HaplotypePanel *out);
+/**
+ * @brief Fetch the binary allele at a specific row and column.
+ *
+ * @param panel Pointer to the HaplotypePanel.
+ * @param row Zero-based row index (0 <= row < num_rows).
+ * @param col Zero-based column index (0 <= col < num_columns).
+ * @return uint8_t Binary allele (0 or 1).
+ */
+static inline uint8_t panel_get_allele(const HaplotypePanel *panel, size_t row, size_t col) {
+    return panel->alleles[col * panel->num_rows + row];
+}
 
-/* Free the allele buffer allocated by panel_read and reset the panel. */
-void panel_free(HaplotypePanel *panel);
+/**
+ * @brief Validate that the panel has valid dimensions and contains strictly binary alleles.
+ *
+ * @param panel Pointer to the panel to validate.
+ * @return true if valid, false if NULL, zero dimensions, or non-binary entries found.
+ */
+static inline bool panel_is_valid(const HaplotypePanel *panel) {
+    if (!panel || !panel->alleles || panel->num_rows == 0 || panel->num_columns == 0) {
+        return false;
+    }
+    size_t total = panel->num_rows * panel->num_columns;
+    for (size_t i = 0; i < total; ++i) {
+        if (panel->alleles[i] > 1) {
+            return false;
+        }
+    }
+    return true;
+}
 
+#ifdef __cplusplus
+}
 #endif
+
+#endif /* PANEL_H */
