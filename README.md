@@ -1,14 +1,10 @@
-# PBWT-Implementation-in-C: Developer 1 Contribution
+# PBWT-Implementation-in-C
 
-> **RV College of Engineering®**  
-> **Course:** Data Structures and Applications (IS233AI / CD343AI) — PBL Project  
-> **Project:** Fast Similarity Matching over Binary Strings: A Positional Burrows–Wheeler Transform Implementation  
-> **Developer 1 (This Repository):** PBWT Core Transform (`src/pbwt.c`), Divergence Sweeps, Range-Maximum Segment Tree Query Engine (`src/query.c`), Internal State (`src/pbwt_internal.h`), Standalone Verification Demo (`demo/demo.c`), and Independent Brute-Force Oracle Test Suite (`tests/test_pbwt.c`).  
-> **Developer 2 (Teammate):** Input Panel Loader (`src/panel.c`), CLI Entry Point (`src/main.c`), Benchmark Harness (`bench/`), and Evaluation Report (`report/`).
+## Project goal
 
 The CLI uses the positional Burrows–Wheeler transform (PBWT) and its divergence array to report maximal exact matches between haplotypes. It also supports nearest matches, top-`K` matches, and a similarity tree. The [benchmark report](report/benchmark.txt) compares PBWT output, runtime, and peak memory with an independent brute-force matcher. [Durbin’s PBWT paper](https://doi.org/10.1093/bioinformatics/btu014)
 
-## 1. Project Goal & What It Finds
+## Repository layout
 
 For a hands-on tour of the implementation, see the [code walkthrough](docs/code-walkthrough.md).
 
@@ -40,12 +36,11 @@ For a hands-on tour of the implementation, see the [code walkthrough](docs/code-
 - **Independent brute-force reference:** compare match output and measure runtime against PBWT.
 - **Similarity tree:** cluster rows by average linkage over their longest shared runs in a selected marker window.
 
-### Option B: Direct GCC / MinGW Compilation (No CMake Required)
+Keep the order and divergence updates together because both arrays change in the same marker sweep. The shared interfaces are [the panel loader](include/panel.h), [the PBWT matcher](include/pbwt.h), and [the brute-force matcher](bench/brute_force.h).
 
 For changes to either matcher, run `make test` and `make format-check` before merging. The suite compares both matchers against the same expected records. Recheck exact output before recording new benchmark results.
 
-# 3. Compile the comprehensive test suite
-gcc -std=c11 -Wall -Wextra -Wpedantic -O2 -Iinclude -Isrc src/pbwt.c src/query.c tests/test_pbwt.c -o pbwt_test.exe
+## Data structures by module
 
 | Module | Data structure | What it stores |
 | --- | --- | --- |
@@ -167,9 +162,9 @@ Use the batch commands for scripts. The match and nearest commands write plain T
 11001
 ```
 
----
+With `L = 2`, the expected records are `(0, 1, 0, 2)`, `(0, 1, 3, 5)`, and `(0, 2, 1, 3)`. All three matches are two markers long. Both files live in `tests/fixtures/`.
 
-## 3. Walkthrough of the Three-Row Fixture
+After processing the first three markers (`k = 3`), the expected order is `[0, 2, 1]`. The two adjacent divergence entries are `d[1] = 1` and `d[2] = 3`. Rows `0` and `2` share the suffix `10`, and rows `2` and `1` share an empty suffix.
 
 Run `make test` to check the C implementations against the independent Python references and saved traces. The suite covers 19,800 exhaustive panel-and-threshold combinations, 256 seeded panels, 85 named matching cases, and 22 malformed panels. The [testing procedure](tests/testing-procedure.txt) describes the suite and how to reproduce a single case.
 
@@ -186,10 +181,7 @@ make benchmark sample-gen
 
 ## RVCE CSE coursework extensions
 
-### Full Output for the 3-Row Fixture ($L = 2$):
-- Boundary $k = 2$: Row 0 and Row 1 match on `[0, 2)` and mismatch at column 2 $\rightarrow$ emits `(0, 1, 0, 2)`.
-- Boundary $k = 3$: Row 0 and Row 2 match on `[1, 3)` and mismatch at column 3 $\rightarrow$ emits `(0, 2, 1, 3)`.
-- Boundary $k = 5$ (final $N$): Row 0 and Row 1 match on `[3, 5)` and reach the end of panel $\rightarrow$ emits `(0, 1, 3, 5)`.
+These ideas map to RVCE CSE’s published **2022 Scheme** for Semesters III and IV. Data Structures and Applications (`IS233AI`) covers the structures and their C/lab applications. Design and Analysis of Algorithms (`CD343AI`) covers sorting, graph search, string search, dynamic programming, and greedy algorithms. [Official second-year CSE syllabus, printed pp. 10–11 and 36–38](https://rvce.edu.in/sites/default/files/5.%20CS%20II%20YEAR%202022%20SCHEME%20%26%20SYLLABUS%2029%20NOV%202024_compressed.pdf)
 
 **Implemented extension: top `K` matches with a binary min-heap.** Both matchers use the same heap and tie-breaker. The test suite compares the heap output with the first `K` records of the sorted reference output. The additional ideas below are optional exercises.
 
@@ -207,25 +199,15 @@ make benchmark sample-gen
 | **Dynamic programming** · CD343AI IV | Find the longest common substring for two short windows at arbitrary relative offsets. Use two rolling DP rows and check against exhaustive search on tiny inputs. | [MIT 6.047, lecture 2](https://ocw.mit.edu/courses/6-047-computational-biology-fall-2015/2eddab6441d8092607e1259aafceb280_MIT6_047F15_Lecture02.pdf) |
 | **Greedy coding and Huffman trees** · CD343AI IV | Encode the run lengths from PBWT-ordered columns with a Huffman code. Verify round-trip decoding and compare output sizes, including codebook overhead, with plain run-length encoding. | [Princeton Algorithms, §5.5](https://algs4.cs.princeton.edu/50strings/) · [Durbin’s PBWT paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC3998136/) |
 
-## 4. Theory: Order, Divergence, and Range-Maximum Queries
+**Beyond the listed syllabus: segment-tree queries.** At one fixed marker boundary `k`, build an inverse row-to-rank array and a range-maximum segment tree over the divergence array. For two distinct rows at ranks `p < q`, the shared suffix length is `k - max(d[p+1..q])`, with both ends of the maximum range included. Benchmark repeated queries at the same boundary against a linear scan of that range. Building the tree costs `O(M)` and each query costs `O(log M)`. [Durbin, §2.1](https://pmc.ncbi.nlm.nih.gov/articles/PMC3998136/) · [Competitive Programmer’s Handbook, ch. 9](https://cses.fi/book/book.pdf)
 
 ## Similarity-tree demo
 
 The `tree` command renders an average-linkage dendrogram directly in the terminal. It runs PBWT with `L = 1` and takes the longest exact run for each pair in the selected window. The distance is `1 - longest_run / window_length`, with a run length of zero for pairs without a match. Each merge is labeled with its distance and each leaf with its original row ID. Window bounds use zero-based marker indices and the half-open interval `[START, END)`. Omit both bounds to use all markers. Clustering takes `O(M³)` time and `O(M²)` space, so use a small panel for the demo.
 
-### 3. Stable Partitioning
-When advancing from $k$ to $k+1$, we group rows whose allele at column $k$ is `0` before those whose allele is `1`.
-Within each group, we **must preserve the existing relative order** from boundary $k$.
-This is the core invariant of **counting sort**: because the rows were already sorted by columns $[0, k)$ backward, appending the same new bit at column $k$ means their relative lexicographic order is unchanged.
+## Formatting
 
-### 4. Why Maximum Divergence Gives the Run Start
-For two non-adjacent rows at ranks $p < q$ in PBWT order, what is the start of their common suffix?
-- The common suffix shared across all rows from rank $p$ to $q$ is the **intersection** of the pairwise suffixes of consecutive intermediate neighbors:
-  $$\text{Shared Suffix}(p, q) = \bigcap_{j = p+1}^{q} \text{Shared Suffix}(j-1, j)$$
-- The start column of this intersection is the **latest** (maximum) start column among all adjacent steps:
-  $$\text{Start}(p, q) = \max_{j = p+1}^{q} divergence[j]$$
-- Suffix length $= k - \max_{j=p+1}^q divergence[j]$.
-- In `src/pbwt.c`, we query this maximum in **$O(\log M)$** time using a preallocated **Range-Maximum Segment Tree**.
+Use `make format` to apply the repository's clang-format settings and `make format-check` to detect drift before merging. Both use four-space indentation and a 100-column limit. If your executable has a versioned name, run `make format-check CLANG_FORMAT=clang-format-18`. [ClangFormat documentation](https://clang.llvm.org/docs/ClangFormat.html)
 
 ## Datasets
 
