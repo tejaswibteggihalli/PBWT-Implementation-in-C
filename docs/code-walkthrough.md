@@ -2,6 +2,8 @@
 
 Read this with the source open. The goal is to be able to draw the data on paper, predict what the program will do, and reconstruct the important loops from their invariants. Read each hand trace before running its command. Then try the checkpoints near the end without looking at the answers.
 
+For a short live-demo sequence and a presentation-ready explanation, see the [README demo guide](../README.md#live-demo).
+
 ## 1. Get one run working
 
 From the repository root:
@@ -10,6 +12,8 @@ From the repository root:
 make panel-menu benchmark sample-gen
 ./build/pbwt matches pbwt tests/fixtures/panel.txt 2
 ```
+
+For the interactive version, run `./build/pbwt`, choose **1** for a bundled test case, choose **1** for the small panel, and enter **2** for `L`. It displays the input rows and waits at a **GO** prompt. Press Enter to run PBWT, display its final rank-to-row order and matches, and compare one-pass timings with brute force. Type `q` at the prompt to cancel. The timings exclude panel loading and output and are noisy on small fixtures. This walkthrough uses the batch command so the input and output are easy to repeat.
 
 This asks the PBWT matcher for all maximal exact matches at least two markers long. The output is TSV:
 

@@ -28,14 +28,13 @@ For a hands-on tour of the implementation, see the [code walkthrough](docs/code-
 └── Makefile
 ```
 
-## Original division of work
+## Implemented features
 
-| Deliverable | Developer 1 | Developer 2 |
-| --- | --- | --- |
-| **PBWT and divergence array · first milestone** | Implement the per-marker order and divergence updates in `src/pbwt.c` and verify both arrays on small panels. Own `include/pbwt.h`. | Implement input handling and the CLI in `src/panel.c` and `src/main.c`. Own `include/panel.h`, dataset preparation, and fixtures. |
-| **Exact match reporting** | Implement maximal-match reporting in `src/query.c` using the order and divergence arrays. | Prepare expected match records and edge cases for integration. |
-| **Brute-force benchmark · mandatory** | Verify PBWT results against the reference and help interpret runtime and memory measurements. | Implement the independent pairwise scan and benchmark driver in `bench/`. Record results in `report/`. |
-| **Similarity-tree demo** | Derive pairwise distances from matches in a marker window. | Cluster the distances and render a labeled dendrogram. |
+- **PBWT construction and divergence tracking:** stable-partition the haplotype order at each marker and track shared suffix starts.
+- **Exact and nearest matching:** report maximal aligned runs using zero-based, half-open marker intervals.
+- **Top-`K` matching:** retain the longest qualifying matches in a bounded binary min-heap.
+- **Independent brute-force reference:** compare match output and measure runtime against PBWT.
+- **Similarity tree:** cluster rows by average linkage over their longest shared runs in a selected marker window.
 
 Keep the order and divergence updates together because both arrays change in the same marker sweep. The shared interfaces are [the panel loader](include/panel.h), [the PBWT matcher](include/pbwt.h), and [the brute-force matcher](bench/brute_force.h).
 
@@ -52,9 +51,75 @@ For changes to either matcher, run `make test` and `make format-check` before me
 | Top-K matches | Binary min-heap | Retains up to `K` matches with the weakest candidate at the root. |
 | Similarity tree | Distance matrix and binary tree | Stores cluster distances and one node per merge with child IDs, merge distance, and cluster size. |
 
+## Live demo
+
+From the repository root, build and start the interactive program:
+
+```sh
+make panel-menu
+./build/pbwt
+```
+
+For the small, easy-to-explain example, choose **1** (bundled test case), **1** (small panel), then enter **2** for the minimum match length. The menu first displays the selected haplotypes:
+
+```text
+Input haplotypes (3 rows x 5 markers):
+row 0: 01011
+row 1: 01111
+row 2: 11001
+```
+
+The program pauses here. Press **Enter** at the `GO` prompt to start processing, or type `q` to cancel. The sorted order, matches, and timing comparison do not appear until you press Enter.
+
+After processing all markers, it prints the final PBWT order. The rank is the sorted position; the row number points back to the original input:
+
+```text
+Final PBWT order after 5 markers (rank -> original row):
+rank 0 -> row 2: 11001
+rank 1 -> row 0: 01011
+rank 2 -> row 1: 01111
+```
+
+This is the PBWT ordering, not a renumbering of the input rows. The menu then prints the matches:
+
+```text
+row_a	row_b	start	end
+0	1	0	2
+0	2	1	3
+0	1	3	5
+```
+
+Each row reports a pair of haplotypes and a zero-based, half-open marker interval. For example, `0  1  0  2` means haplotypes 0 and 1 match at markers 0 and 1; the match length is `2 - 0 = 2`. The interval `[3, 5)` similarly means markers 3 and 4. A match is maximal when it cannot be extended at either end for that pair.
+
+Finally, the menu times one full match pass with each matcher using the same panel and `L`. PBWT builds the order shown above; brute force scans the row pairs directly and does not reorder the panel. The displayed table includes the number of records and elapsed seconds, but excludes panel loading and output. It is a single run, so small-panel timings can be noisy. In top-`K` mode, this comparison still times the full match search, not just the `K` records printed.
+
+To show the top two matches instead, choose **3** in the main menu, then **1** for the bundled panel, and enter **2** for both the minimum length and `K`. Press Enter at the GO prompt to run the algorithms. For a repeatable, non-interactive demo, run:
+
+```sh
+./build/pbwt matches pbwt tests/fixtures/panel.txt 2
+./build/pbwt matches pbwt tests/fixtures/panel.txt 2 2
+```
+
+### Suggested explanation
+
+> “Each row is a haplotype, and each column is an aligned marker. PBWT processes the markers from left to right, keeping rows ordered by their reversed prefixes. At each marker it stably groups rows by allele, while a divergence array tracks where neighboring rows' shared suffixes begin. The matcher uses that ordering and divergence information to find every maximal shared run of at least the requested length. It reports row IDs and marker intervals; the end coordinate is excluded, so subtracting start from end gives the match length.”
+
+If asked how you checked the result, run the independent pairwise reference on the same panel:
+
+```sh
+./build/pbwt matches brute tests/fixtures/panel.txt 2
+```
+
+For a step-by-step trace of the sample and source code, continue with the [code walkthrough](docs/code-walkthrough.md). Run `make test` to execute the regression suite.
+
 ## Build and run
 
-Use a C11 compiler and Make. The benchmark uses a POSIX monotonic clock, and the peak-memory example uses GNU `time`. The test suite uses Python 3, and the formatting checks use clang-format.
+### Requirements
+
+- A C11-compatible compiler (for example, GCC or Clang) and GNU Make.
+- Python 3 to run the fixture and CLI regression tests.
+- `clang-format` to run formatting checks.
+- GNU `time` is only needed for the peak-memory benchmark example.
 
 From the repository root, run:
 
@@ -63,7 +128,7 @@ make panel-menu
 ./build/pbwt
 ```
 
-Choose a local file by entering its path, or pick one of the bundled test panels by number. Enter a positive minimum match length `L`. The CLI loads the panel, prints its PBWT matches, and returns to the main menu.
+Run the program from the repository root so the bundled fixture paths resolve. Choose a local file by entering its path, or pick one of the bundled test panels by number. Enter a positive minimum match length `L`. The interactive flow displays the original haplotypes, waits for Enter at the GO prompt, then prints the final PBWT order, matches, and PBWT-versus-brute timings. Type `q` at the GO prompt to cancel the run.
 
 Choose **3. Find the top K matches** to limit the output. The CLI prints up to `K` matches as TSV, longest first, with ties ordered by `(row_a, row_b, start, end)`. Try bundled case **1** with `L = 2` and `K = 2`.
 

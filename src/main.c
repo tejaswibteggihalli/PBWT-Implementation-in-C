@@ -1,9 +1,13 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "brute_force.h"
 #include "number.h"
+#include "pbwt_internal.h"
 #include "top_k.h"
 #include "tree.h"
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int read_choice(void) {
     int choice;
@@ -176,6 +180,154 @@ static PbwtStatus print_matches(PbwtMatcher matcher, const HaplotypePanel *panel
         return PBWT_IO_ERROR;
     }
     return status;
+}
+
+static PbwtStatus print_panel(const HaplotypePanel *panel) {
+    if (printf("\nInput haplotypes (%zu rows x %zu markers):\n", panel->row_count,
+               panel->site_count) < 0) {
+        return PBWT_IO_ERROR;
+    }
+    for (size_t row = 0; row < panel->row_count; row++) {
+        if (printf("row %zu: ", row) < 0) {
+            return PBWT_IO_ERROR;
+        }
+        for (size_t site = 0; site < panel->site_count; site++) {
+            if (fputc('0' + panel->alleles[site * panel->row_count + row], stdout) == EOF) {
+                return PBWT_IO_ERROR;
+            }
+        }
+        if (fputc('\n', stdout) == EOF) {
+            return PBWT_IO_ERROR;
+        }
+    }
+    return PBWT_OK;
+}
+
+static bool wait_for_go(void) {
+    char line[16];
+    for (;;) {
+        int result = read_line(
+            "\nPress Enter to GO and run PBWT plus brute-force, or type q to cancel: ", line,
+            sizeof line);
+        if (result == 0 || (result > 0 && (strcmp(line, "q") == 0 || strcmp(line, "Q") == 0))) {
+            return false;
+        }
+        if (result > 0 && line[0] == '\0') {
+            return true;
+        }
+        puts("Press Enter to GO, or type q to cancel.");
+    }
+}
+
+static PbwtStatus print_pbwt_order(const HaplotypePanel *panel) {
+    size_t rows = panel->row_count;
+    if (rows > SIZE_MAX / (4 * sizeof(size_t))) {
+        return PBWT_OUT_OF_MEMORY;
+    }
+    size_t *work = malloc(4 * rows * sizeof *work);
+    if (work == NULL) {
+        return PBWT_OUT_OF_MEMORY;
+    }
+
+    PbwtColumn current = {work, work + rows};
+    PbwtColumn next = {work + 2 * rows, work + 3 * rows};
+    for (size_t row = 0; row < rows; row++) {
+        current.order[row] = row;
+        current.divergence[row] = 0;
+    }
+
+    PbwtStatus status = PBWT_OK;
+    for (size_t site = 0; site < panel->site_count; site++) {
+        status = pbwt_step(panel->alleles + site * rows, rows, site, current, next);
+        if (status != PBWT_OK) {
+            break;
+        }
+        PbwtColumn previous = current;
+        current = next;
+        next = previous;
+    }
+
+    if (status == PBWT_OK && printf("Final PBWT order after %zu markers (rank -> original row):\n",
+                                    panel->site_count) < 0) {
+        status = PBWT_IO_ERROR;
+    }
+    for (size_t rank = 0; status == PBWT_OK && rank < rows; rank++) {
+        size_t row = current.order[rank];
+        if (printf("rank %zu -> row %zu: ", rank, row) < 0) {
+            status = PBWT_IO_ERROR;
+            break;
+        }
+        for (size_t site = 0; site < panel->site_count; site++) {
+            if (fputc('0' + panel->alleles[site * rows + row], stdout) == EOF) {
+                status = PBWT_IO_ERROR;
+                break;
+            }
+        }
+        if (status == PBWT_OK && fputc('\n', stdout) == EOF) {
+            status = PBWT_IO_ERROR;
+        }
+    }
+
+    free(work);
+    return status;
+}
+
+typedef struct {
+    size_t matches;
+    double seconds;
+} MatcherTiming;
+
+static bool count_match(const PbwtMatch *match, void *context) {
+    (void)match;
+    MatcherTiming *timing = context;
+    if (timing->matches == SIZE_MAX) {
+        return false;
+    }
+    timing->matches++;
+    return true;
+}
+
+static PbwtStatus time_matcher(PbwtMatcher matcher, const HaplotypePanel *panel, size_t length,
+                               MatcherTiming *timing) {
+    struct timespec start;
+    struct timespec end;
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0) {
+        perror("clock_gettime");
+        return PBWT_IO_ERROR;
+    }
+    PbwtStatus status = matcher(panel, length, count_match, timing);
+    if (status != PBWT_OK) {
+        return status;
+    }
+    if (clock_gettime(CLOCK_MONOTONIC, &end) != 0) {
+        perror("clock_gettime");
+        return PBWT_IO_ERROR;
+    }
+    timing->seconds =
+        (double)(end.tv_sec - start.tv_sec) + (double)(end.tv_nsec - start.tv_nsec) / 1000000000.0;
+    return PBWT_OK;
+}
+
+static PbwtStatus print_timing_comparison(const HaplotypePanel *panel, size_t length) {
+    MatcherTiming pbwt = {0};
+    MatcherTiming brute = {0};
+    PbwtStatus status = time_matcher(pbwt_find_matches, panel, length, &pbwt);
+    if (status == PBWT_OK) {
+        status = time_matcher(brute_force_find_matches, panel, length, &brute);
+    }
+    if (status != PBWT_OK) {
+        return status;
+    }
+    if (printf("\nTiming comparison (one full match pass; excludes loading and output):\n"
+               "algorithm\tmatches\tseconds\n"
+               "pbwt\t%zu\t%.9f\n"
+               "brute\t%zu\t%.9f\n"
+               "Brute force scans row pairs directly; only PBWT builds the displayed order.\n"
+               "Single-run timings can be noisy, especially for small panels.\n",
+               pbwt.matches, pbwt.seconds, brute.matches, brute.seconds) < 0) {
+        return PBWT_IO_ERROR;
+    }
+    return PBWT_OK;
 }
 
 typedef struct {
@@ -355,7 +507,17 @@ int main(int argc, char **argv) {
         }
         printf("Loaded %s (%zu rows, %zu markers), L = %zu\n", path, panel.row_count,
                panel.site_count, min_length);
-        status = print_matches(pbwt_find_matches, &panel, min_length, k);
+        status = print_panel(&panel);
+        bool run_demo = status == PBWT_OK && wait_for_go();
+        if (run_demo) {
+            status = print_pbwt_order(&panel);
+        }
+        if (run_demo && status == PBWT_OK) {
+            status = print_matches(pbwt_find_matches, &panel, min_length, k);
+        }
+        if (run_demo && status == PBWT_OK) {
+            status = print_timing_comparison(&panel, min_length);
+        }
         free(panel.alleles);
         if (status != PBWT_OK) {
             fprintf(stderr, "Could not complete match search (status %d).\n", status);

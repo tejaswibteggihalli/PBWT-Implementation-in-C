@@ -90,14 +90,43 @@ def check_loader_and_menu():
             path.write_bytes(data)
             assert sorted(records(run(CLI, "matches", "pbwt", path, 2).stdout)) == expected
 
-        menu = run(CLI, stdin=f"2\n{path}.missing\n2\n2\n{path}\n0\n2\n0\n")
+        menu = run(CLI, stdin=f"2\n{path}.missing\n2\n2\n{path}\n0\n2\n\n0\n")
         assert "Could not load panel" in menu.stderr
         assert "Invalid minimum match length" in menu.stdout
         assert f"Loaded {path} (3 rows, 5 markers), L = 2" in menu.stdout
-        menu = run(CLI, stdin=f"2\n{path}\x00extra\n2\n{path}\n2\n0\n")
+        assert menu.stdout.index("Input haplotypes") < menu.stdout.index("Press Enter to GO")
+        assert menu.stdout.index("Press Enter to GO") < menu.stdout.index("Final PBWT order")
+        expected_demo = (
+            "Input haplotypes (3 rows x 5 markers):\n"
+            "row 0: 01011\n"
+            "row 1: 01111\n"
+            "row 2: 11001\n\n"
+            "Press Enter to GO and run PBWT plus brute-force, or type q to cancel: "
+            "Final PBWT order after 5 markers (rank -> original row):\n"
+            "rank 0 -> row 2: 11001\n"
+            "rank 1 -> row 0: 01011\n"
+            "rank 2 -> row 1: 01111\n"
+        )
+        assert expected_demo in menu.stdout
+        assert "Timing comparison (one full match pass; excludes loading and output):" in menu.stdout
+        assert "Brute force scans row pairs directly" in menu.stdout
+        assert re.search(r"^pbwt\t3\t[0-9]+\.[0-9]{9}$", menu.stdout, re.MULTILINE)
+        assert re.search(r"^brute\t3\t[0-9]+\.[0-9]{9}$", menu.stdout, re.MULTILINE)
+        cancelled = run(CLI, stdin="1\n1\n2\nq\n0\n").stdout
+        assert "Input haplotypes (3 rows x 5 markers):" in cancelled
+        assert "Press Enter to GO" in cancelled
+        assert "Final PBWT order" not in cancelled and "Timing comparison" not in cancelled
+        single_marker = run(CLI, stdin="1\n5\n1\n\n0\n").stdout
+        assert "Input haplotypes (5 rows x 1 markers):" in single_marker
+        assert single_marker.index("Press Enter to GO") < single_marker.index("Final PBWT order")
+        assert "Final PBWT order after 1 markers (rank -> original row):" in single_marker
+        assert "rank 0 -> row 1: 0\nrank 1 -> row 3: 0\n" in single_marker
+        assert re.search(r"^pbwt\t4\t[0-9]+\.[0-9]{9}$", single_marker, re.MULTILINE)
+        assert re.search(r"^brute\t4\t[0-9]+\.[0-9]{9}$", single_marker, re.MULTILINE)
+        menu = run(CLI, stdin=f"2\n{path}\x00extra\n2\n{path}\n2\n\n0\n")
         assert menu.stdout.count(f"Loaded {path}") == 1
         assert "Enter a nonempty file path" in menu.stdout
-        menu = run(CLI, stdin="3\n1\n1\n2\n0\n2\n0\n")
+        menu = run(CLI, stdin="3\n1\n1\n2\n0\n2\n\n0\n")
         assert "Invalid K" in menu.stdout and f"{HEADER}\n0\t1\t0\t2\n0\t1\t3\t5\n" in menu.stdout
         assert HEADER not in run(CLI, stdin="3\n0\n0\n").stdout
         assert HEADER not in run(CLI, stdin="1\n1\n").stdout
